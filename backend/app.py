@@ -545,8 +545,11 @@ def delete_patient(patient_id):
     })
 
 
+
+# Initialize database when the application loads
+create_table()
+
 if __name__ == "__main__":
-    create_table()
     app.run(
         debug=False,
         host="0.0.0.0",
