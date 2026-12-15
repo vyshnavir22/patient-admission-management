@@ -1,14 +1,15 @@
 
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-import sqlite3
+import psycopg2
+from psycopg2.extras import RealDictCursor
 import os
 from datetime import date
 
 app = Flask(__name__)
 CORS(app)
 
-DATABASE = os.path.join(os.path.dirname(__file__), "patients.db")
+DATABASE_URL = os.environ.get("DATABASE_URL")
 
 WARDS = [
     "General Ward",
@@ -40,19 +41,47 @@ DOCTORS = [
 STATUSES = ["Admitted", "Discharged"]
 
 
+# DATABASE CONNECTION
+class DatabaseConnection:
+
+    def __init__(self):
+        if not DATABASE_URL:
+            raise RuntimeError("DATABASE_URL environment variable is missing.")
+
+        self.connection = psycopg2.connect(
+            DATABASE_URL,
+            sslmode="require",
+            cursor_factory=RealDictCursor
+        )
+
+    def execute(self, query, values=None):
+        cursor = self.connection.cursor()
+
+        # Convert SQLite-style placeholders to PostgreSQL placeholders
+        query = query.replace("?", "%s")
+
+        cursor.execute(query, values or ())
+        return cursor
+
+    def commit(self):
+        self.connection.commit()
+
+    def close(self):
+        self.connection.close()
+
+
 def get_db():
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return DatabaseConnection()
 
 
-# DATABASE
+# CREATE DATABASE TABLE
 def create_table():
+
     conn = get_db()
 
     conn.execute("""
         CREATE TABLE IF NOT EXISTS patients (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id SERIAL PRIMARY KEY,
             name TEXT NOT NULL,
             age INTEGER NOT NULL,
             gender TEXT NOT NULL,
@@ -61,17 +90,14 @@ def create_table():
             admission_date TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'Admitted',
             doctor TEXT DEFAULT '',
-            discharge_date TEXT
+            discharge_date TEXT,
+            phone TEXT DEFAULT '',
+            disease TEXT DEFAULT '',
+            date TEXT
         )
     """)
 
-    columns = {
-        row["name"]
-        for row in conn.execute(
-            "PRAGMA table_info(patients)"
-        ).fetchall()
-    }
-
+    # Add missing columns safely if the table already exists
     additions = {
         "name": "TEXT",
         "age": "INTEGER DEFAULT 0",
@@ -81,45 +107,46 @@ def create_table():
         "admission_date": "TEXT",
         "status": "TEXT DEFAULT 'Admitted'",
         "doctor": "TEXT DEFAULT ''",
-        "discharge_date": "TEXT"
+        "discharge_date": "TEXT",
+        "phone": "TEXT DEFAULT ''",
+        "disease": "TEXT DEFAULT ''",
+        "date": "TEXT"
     }
 
     for column, definition in additions.items():
-        if column not in columns:
-            conn.execute(
-                f'ALTER TABLE patients ADD COLUMN "{column}" {definition}'
-            )
-
-    columns = {
-        row["name"]
-        for row in conn.execute(
-            "PRAGMA table_info(patients)"
-        ).fetchall()
-    }
-
-    if "date" in columns:
-        conn.execute("""
-            UPDATE patients
-            SET admission_date = date
-            WHERE admission_date IS NULL OR admission_date = ''
-        """)
+        conn.execute(
+            f'ALTER TABLE patients ADD COLUMN IF NOT EXISTS "{column}" {definition}'
+        )
 
     conn.execute("""
         UPDATE patients
-        SET admission_date = ?
+        SET admission_date = date
+        WHERE admission_date IS NULL OR admission_date = ''
+        AND date IS NOT NULL
+    """)
+
+    conn.execute("""
+        UPDATE patients
+        SET admission_date = %s
         WHERE admission_date IS NULL OR admission_date = ''
     """, (date.today().isoformat(),))
 
     conn.execute("""
         UPDATE patients
+        SET date = admission_date
+        WHERE date IS NULL OR date = ''
+    """)
+
+    conn.execute("""
+        UPDATE patients
         SET status = 'Admitted'
-        WHERE status IS NULL OR status = ''
+        WHERE status IS NULL
            OR status NOT IN ('Admitted', 'Discharged')
     """)
 
     conn.execute("""
         UPDATE patients
-        SET doctor = ?
+        SET doctor = %s
         WHERE doctor IS NULL OR doctor = ''
     """, (DOCTORS[0],))
 
@@ -129,6 +156,7 @@ def create_table():
 
 # VALIDATION
 def validate_patient(data):
+
     if not isinstance(data, dict):
         return "Invalid patient information."
 
@@ -199,6 +227,7 @@ def validate_patient(data):
 
 # FORMAT PATIENT
 def format_patient(row):
+
     patient = dict(row)
 
     patient["admission_date"] = (
@@ -210,99 +239,64 @@ def format_patient(row):
     patient["status"] = patient.get("status") or "Admitted"
     patient["doctor"] = patient.get("doctor") or ""
     patient["discharge_date"] = patient.get("discharge_date") or None
+    patient["phone"] = patient.get("phone") or ""
+    patient["disease"] = patient.get("disease") or ""
 
     return patient
 
 
 # ADD / UPDATE PATIENT
 def save_patient(data, patient_id=None):
+
     conn = get_db()
 
-    columns = {
-        row["name"]
-        for row in conn.execute(
-            "PRAGMA table_info(patients)"
-        ).fetchall()
-    }
-
-    values = {
-        "name": data["name"].strip(),
-        "age": int(data["age"]),
-        "gender": data["gender"],
-        "ward": data["ward"],
-        "department": data["department"],
-        "doctor": data["doctor"],
-        "admission_date": data["admission_date"]
-    }
-
-    if "date" in columns:
-        values["date"] = data["admission_date"]
-
-    for field in ("phone", "disease"):
-        if field in columns:
-            values[field] = ""
+    values = (
+        data["name"].strip(),
+        int(data["age"]),
+        data["gender"],
+        data["ward"],
+        data["department"],
+        data["admission_date"],
+        data["doctor"],
+        str(data.get("phone", "") or ""),
+        str(data.get("disease", "") or ""),
+        data["admission_date"]
+    )
 
     if patient_id is None:
-        values["status"] = "Admitted"
 
-        table_info = conn.execute(
-            "PRAGMA table_info(patients)"
-        ).fetchall()
+        cursor = conn.execute("""
+            INSERT INTO patients (
+                name, age, gender, ward, department,
+                admission_date, status, doctor,
+                phone, disease, date
+            )
+            VALUES (%s, %s, %s, %s, %s, %s,
+                    'Admitted', %s, %s, %s, %s)
+            RETURNING id
+        """, values)
 
-        insert_columns = []
-        insert_values = []
-
-        for column, value in values.items():
-            if column in columns:
-                insert_columns.append(column)
-                insert_values.append(value)
-
-        for info in table_info:
-            column = info["name"]
-
-            if (
-                column == "id"
-                or column in insert_columns
-                or not info["notnull"]
-                or info["dflt_value"] is not None
-            ):
-                continue
-
-            insert_columns.append(column)
-            insert_values.append("")
-
-        names = ", ".join(f'"{c}"' for c in insert_columns)
-        placeholders = ", ".join(["?"] * len(insert_columns))
-
-        cursor = conn.execute(
-            f"INSERT INTO patients ({names}) VALUES ({placeholders})",
-            insert_values
-        )
-
-        patient_id = cursor.lastrowid
+        patient_id = cursor.fetchone()["id"]
 
     else:
-        assignments = []
-        update_values = []
 
-        for column, value in values.items():
-            if column in columns:
-                assignments.append(f'"{column}" = ?')
-                update_values.append(value)
-
-        update_values.append(patient_id)
-
-        conn.execute(
-            f"""
+        conn.execute("""
             UPDATE patients
-            SET {", ".join(assignments)}
-            WHERE id = ?
-            """,
-            update_values
-        )
+            SET name = %s,
+                age = %s,
+                gender = %s,
+                ward = %s,
+                department = %s,
+                admission_date = %s,
+                doctor = %s,
+                phone = %s,
+                disease = %s,
+                date = %s
+            WHERE id = %s
+        """, values + (patient_id,))
 
     row = conn.execute(
-        "SELECT * FROM patients WHERE id = ?",
+        "SELECT * FROM patients WHERE id = %s",
         (patient_id,)
     ).fetchone()
 
@@ -315,6 +309,7 @@ def save_patient(data, patient_id=None):
 # HOME
 @app.route("/", methods=["GET"])
 def home():
+
     return jsonify({
         "message": "CareFlow Patient Admission API is running"
     })
@@ -323,6 +318,7 @@ def home():
 # DROPDOWN OPTIONS
 @app.route("/api/options", methods=["GET"])
 def get_options():
+
     return jsonify({
         "genders": GENDERS,
         "wards": WARDS,
@@ -332,9 +328,10 @@ def get_options():
     })
 
 
-# GET PATIENTS
+# GET ALL PATIENTS
 @app.route("/api/patients", methods=["GET"])
 def get_patients():
+
     conn = get_db()
 
     search = request.args.get("search", "").strip()
@@ -347,28 +344,29 @@ def get_patients():
     values = []
 
     if search:
-        query += " AND (name LIKE ? OR CAST(id AS TEXT) LIKE ?)"
+        query += " AND (name ILIKE %s OR CAST(id AS TEXT) LIKE %s)"
         values.extend([f"%{search}%", f"%{search}%"])
 
     if ward:
-        query += " AND ward = ?"
+        query += " AND ward = %s"
         values.append(ward)
 
     if department:
-        query += " AND department = ?"
+        query += " AND department = %s"
         values.append(department)
 
     if doctor:
-        query += " AND doctor = ?"
+        query += " AND doctor = %s"
         values.append(doctor)
 
     if status in STATUSES:
-        query += " AND status = ?"
+        query += " AND status = %s"
         values.append(status)
 
     query += " ORDER BY id DESC"
 
     rows = conn.execute(query, values).fetchall()
+
     conn.close()
 
     return jsonify([format_patient(row) for row in rows])
@@ -377,10 +375,11 @@ def get_patients():
 # GET ONE PATIENT
 @app.route("/api/patients/<int:patient_id>", methods=["GET"])
 def get_patient(patient_id):
+
     conn = get_db()
 
     row = conn.execute(
-        "SELECT * FROM patients WHERE id = ?",
+        "SELECT * FROM patients WHERE id = %s",
         (patient_id,)
     ).fetchone()
 
@@ -395,6 +394,7 @@ def get_patient(patient_id):
 # ADD PATIENT
 @app.route("/api/patients", methods=["POST"])
 def add_patient():
+
     data = request.get_json(silent=True) or {}
 
     error = validate_patient(data)
@@ -413,6 +413,7 @@ def add_patient():
 # EDIT PATIENT
 @app.route("/api/patients/<int:patient_id>", methods=["PUT"])
 def update_patient(patient_id):
+
     data = request.get_json(silent=True) or {}
 
     error = validate_patient(data)
@@ -423,7 +424,7 @@ def update_patient(patient_id):
     conn = get_db()
 
     existing = conn.execute(
-        "SELECT id FROM patients WHERE id = ?",
+        "SELECT id FROM patients WHERE id = %s",
         (patient_id,)
     ).fetchone()
 
@@ -446,8 +447,12 @@ def update_patient(patient_id):
     methods=["PATCH"]
 )
 def discharge_patient(patient_id):
+
     data = request.get_json(silent=True) or {}
-    selected_date = str(data.get("discharge_date", "")).strip()
+
+    selected_date = str(
+        data.get("discharge_date", "")
+    ).strip()
 
     if not selected_date:
         return jsonify({
@@ -456,6 +461,7 @@ def discharge_patient(patient_id):
 
     try:
         discharge_date = date.fromisoformat(selected_date)
+
     except ValueError:
         return jsonify({
             "error": "Please enter a valid discharge date."
@@ -469,7 +475,7 @@ def discharge_patient(patient_id):
     conn = get_db()
 
     existing = conn.execute(
-        "SELECT * FROM patients WHERE id = ?",
+        "SELECT * FROM patients WHERE id = %s",
         (patient_id,)
     ).fetchone()
 
@@ -485,13 +491,14 @@ def discharge_patient(patient_id):
 
     admission_value = (
         existing["admission_date"]
-        or existing["date"]
+        or existing.get("date")
         or ""
     )
 
     try:
         admission_date = date.fromisoformat(admission_value)
-    except ValueError:
+
+    except (ValueError, TypeError):
         conn.close()
         return jsonify({
             "error": "Patient admission date is invalid."
@@ -506,12 +513,12 @@ def discharge_patient(patient_id):
     conn.execute("""
         UPDATE patients
         SET status = 'Discharged',
-            discharge_date = ?
-        WHERE id = ?
+            discharge_date = %s
+        WHERE id = %s
     """, (selected_date, patient_id))
 
     updated = conn.execute(
-        "SELECT * FROM patients WHERE id = ?",
+        "SELECT * FROM patients WHERE id = %s",
         (patient_id,)
     ).fetchone()
 
@@ -527,17 +534,19 @@ def discharge_patient(patient_id):
 # DELETE PATIENT
 @app.route("/api/patients/<int:patient_id>", methods=["DELETE"])
 def delete_patient(patient_id):
+
     conn = get_db()
 
     cursor = conn.execute(
-        "DELETE FROM patients WHERE id = ?",
+        "DELETE FROM patients WHERE id = %s",
         (patient_id,)
     )
 
     conn.commit()
+    deleted = cursor.rowcount
     conn.close()
 
-    if cursor.rowcount == 0:
+    if deleted == 0:
         return jsonify({"error": "Patient not found."}), 404
 
     return jsonify({
@@ -545,11 +554,12 @@ def delete_patient(patient_id):
     })
 
 
-
-# Initialize database when the application loads
+# INITIALIZE DATABASE
 create_table()
 
+
 if __name__ == "__main__":
+
     app.run(
         debug=False,
         host="0.0.0.0",
