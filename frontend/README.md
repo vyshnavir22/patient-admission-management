@@ -82,3 +82,18 @@ The frontend and Flask backend are deployed on Render, with PostgreSQL used for 
 Vaishnavi R
 
 MCA Graduate | Data Analytics & Full Stack Development
+
+
+## Application Screenshots
+
+### Dashboard
+![Dashboard](screenshots/dashboard.png)
+
+### Patient List
+![Patient List](screenshots/patients.png)
+
+### Add Patient
+![Add Patient](screenshots/add-patient.png)
+
+### Patient Management
+![Patient Management](screenshots/patient-management.png)
