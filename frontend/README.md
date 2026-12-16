@@ -1,80 +1,71 @@
+# CareFlow – Hospital Management System
 
-# CareFlow – Patient Admission Management System
+CareFlow is a web-based Hospital Management System designed to simplify patient admission and discharge management. It provides an interactive dashboard to register, view, update, search, and manage patient records.
 
-CareFlow is a web-based Patient Admission Management System designed to help hospital staff manage patient admission records efficiently.
+## Live Demo
+
+[Open CareFlow Website](https://patient-admission-management-1.onrender.com)
 
 ## Features
 
-- Add new patients
-- View all admitted and discharged patients
-- View complete patient details
-- Edit patient information
-- Delete patient records with confirmation
-- Search patients by name
-- Filter patients by ward, department, and doctor
-- Update patient status to discharged
-- Manually enter and save the discharge date
-- Form validation for patient information
-- Responsive dashboard for different screen sizes
-- Persistent data storage using SQLite
+- Interactive hospital dashboard
+- Patient registration
+- View individual patient details
+- Update patient information
+- Patient search and filtering
+- Ward and department management
+- Manual patient discharge with discharge date
+- Discharged patient records
+- PostgreSQL database integration
+- Responsive user interface
 
-## Technology Stack
+## Technologies Used
 
-### Frontend
+**Frontend**
 - React.js
 - JavaScript
 - HTML5
 - CSS3
 - Vite
 
-### Backend
+**Backend**
 - Python
 - Flask
 - Flask-CORS
+- REST API
 
-### Database
-- SQLite
+**Database**
+- PostgreSQL
+
+**Deployment**
+- Render
+- GitHub
 
 ## Project Structure
 
 ```text
-patient-admission-app/
-├── backend/
-│   ├── app.py
-│   ├── requirements.txt
-│   └── patients.db
+patient-admission-management/
+│
 ├── frontend/
 │   ├── src/
-│   ├── package.json
-│   └── index.html
-├── .gitignore
+│   ├── public/
+│   └── package.json
+│
+├── app.py
+├── requirements.txt
 └── README.md
 ```
 
-## Installation and Setup
+## Run Locally
 
-### 1. Clone the repository
-
-```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
-cd patient-admission-app
-```
-
-### 2. Start the Backend
+### Backend
 
 ```bash
-cd backend
 pip install -r requirements.txt
 python app.py
 ```
 
-The Flask backend runs at:
-
-http://127.0.0.1:5000
-
-### 3. Start the Frontend
-
-Open another terminal:
+### Frontend
 
 ```bash
 cd frontend
@@ -82,12 +73,12 @@ npm install
 npm run dev
 ```
 
-Open the local URL displayed by Vite in your browser.
+## Deployment
 
-## Database
+The frontend and Flask backend are deployed on Render, with PostgreSQL used for data storage.
 
-The application uses SQLite to store patient records persistently.
-
-## Author
+## Developer
 
 Vaishnavi R
+
+MCA Graduate | Data Analytics & Full Stack Development
